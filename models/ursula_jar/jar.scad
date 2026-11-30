@@ -1,0 +1,179 @@
+// Ursula's jar: oval body, round screw lid, easy-print threads.
+//
+// Thread design:
+//   - 45° trapezoid flanks -> prints support-free in both parts
+//   - you choose turns-to-close and starts; pitch and depth are derived
+//     from the lid height so the profile always fits (no illegal combos)
+//   - mouth chamfers trim the thread starts into a lead-in
+//
+// Print: body upright, lid upside down (top on the bed). No supports.
+
+/* [Which part] */
+part = "assembly"; // [assembly, exploded, section, body, lid]
+style = "ellipse"; // [ellipse, squircle, boxy]
+
+/* [Body] */
+body_len = 70;    // long axis (x)
+body_wid = 56;    // short axis (y)
+body_h   = 30;    // to the flat shoulder, excluding neck
+wall     = 2.0;
+floor_t  = 1.6;
+c_bottom = 2;     // outside bottom edge 45° chamfer (no first-layer overhang, no elephant foot)
+r_top    = 6;     // outside shoulder rounding
+r_inner  = 3;     // inside floor rounding (scoopability)
+
+/* [Thread] */
+th_turns   = 2.5;  // rotations from first catch to closed
+th_starts  = 1;    // 2 = finds the thread every 180°, but halves the pitch
+th_crest   = 0.3;  // flat on the tip of each ridge
+th_clear_r = 0.25; // radial clearance at crest/root
+th_clear_z = 0.2;  // axial clearance per flank
+
+/* [Lid] */
+lid_h       = 8;     // 2.5 turns of a printable thread needs ~8mm
+lid_top     = 1.4;
+lid_wall    = 1.6;   // minimum skirt wall behind the thread
+lid_d       = 56;    // outer diameter; = body_wid makes it flush on the sides
+grip_n      = 30;    // scallops around the rim (0 = smooth)
+grip_r      = 1.4;
+
+/* [Render] */
+$fn = 96;
+seg_per_turn = 96;
+
+// ---------- derived ----------
+skirt_h     = lid_h - lid_top;
+neck_h      = skirt_h - 0.4;   // lid bottoms out on the shoulder, not the rim
+lead        = skirt_h / th_turns;
+th_pitch    = lead / th_starts;
+// neck ridge + lid ridge + flank gaps fill one pitch; both ridges have the same crest
+th_depth    = (th_pitch - 2 * th_crest - 2 * th_clear_z) / 2;
+th_base     = th_crest + 2 * th_depth;            // 45° flanks
+lid_wall_r  = lid_d / 2 - lid_wall;               // inner skirt radius (lid thread root)
+neck_root_r = lid_wall_r - th_depth - th_clear_r; // neck core radius
+neck_wall   = 1.6;
+bore_r      = neck_root_r - neck_wall;
+lid_th_base  = th_pitch - th_crest - 2 * th_clear_z; // fits the groove
+lid_th_crest = lid_th_base - 2 * th_depth;
+exponent    = style == "ellipse" ? 2 : style == "squircle" ? 3 : 5;
+
+echo(lead = lead, pitch = th_pitch, depth = th_depth, engagement = th_depth - th_clear_r);
+assert(th_depth - th_clear_r >= 0.4, "thread engagement too shallow; fewer turns/starts or taller lid");
+assert(bore_r > 5, "neck too small");
+
+// ---------- 2D ----------
+function sgnpow(v, p) = sign(v) * pow(abs(v), p);
+
+module superellipse(a, b, n, steps = 180)
+  polygon([for (i = [0 : steps - 1]) let (t = 360 * i / steps)
+    [a * sgnpow(cos(t), 2 / n), b * sgnpow(sin(t), 2 / n)]]);
+
+module footprint(inset = 0)
+  offset(delta = -inset) superellipse(body_len / 2, body_wid / 2, exponent);
+
+// ---------- solids ----------
+// Vertical extrusion of footprint() with quarter-round bottom and top edges,
+// built as a hull of thin slices (footprint is convex).
+// chamfer_bottom: 45° bottom edge instead of a quarter-round.
+module rounded_extrude(h, rb, rt, inset = 0, steps = 8, chamfer_bottom = false) {
+  function round_inset(r, d) = r - sqrt(max(0, r * r - (r - d) * (r - d)));
+  hull() {
+    for (i = [0 : steps]) let (z = rb * i / steps)
+      translate([0, 0, z]) linear_extrude(0.01)
+        footprint(inset + (chamfer_bottom ? rb - z : round_inset(rb, z)));
+    for (i = [0 : steps]) let (d = rt * i / steps)
+      translate([0, 0, h - d - 0.01]) linear_extrude(0.01)
+        footprint(inset + round_inset(rt, d));
+  }
+}
+
+// One helical ridge per start, trapezoid profile swept along a helix.
+// r: radius of the ridge base; dir: +1 points outward, -1 inward.
+module helix_ridges(r, dir, base, crest, depth, z0, z1) {
+  turns = (z1 - z0) / lead + 1;
+  n = ceil(turns * seg_per_turn);
+  prof = [[-0.05, -base / 2], [depth, -crest / 2], [depth, crest / 2], [-0.05, base / 2]];
+  for (s = [0 : th_starts - 1]) rotate(360 * s / th_starts) {
+    pts = [for (i = [0 : n]) let (a = 360 * i / seg_per_turn, z = z0 - lead / 2 + lead * i / seg_per_turn)
+             for (p = prof) let (rr = r + dir * p[0]) [rr * cos(a), rr * sin(a), z + p[1]]];
+    sides = [for (i = [0 : n - 1]) for (k = [0 : 3])
+               let (a = 4 * i + k, b = 4 * i + (k + 1) % 4)
+               for (t = dir > 0 ? [[a, b, b + 4], [a, b + 4, a + 4]]
+                                : [[a, b + 4, b], [a, a + 4, b + 4]]) t];
+    caps = dir > 0 ? [[3, 2, 1, 0], [for (k = [0 : 3]) 4 * n + k]]
+                   : [[0, 1, 2, 3], [for (k = [3 : -1 : 0]) 4 * n + k]];
+    polyhedron(pts, concat(sides, caps), convexity = 10);
+  }
+}
+
+module body() {
+  difference() {
+    union() {
+      rounded_extrude(body_h, c_bottom, r_top, chamfer_bottom = true);
+      // neck core + external thread, clipped to the neck and chamfered at the mouth
+      // starts below the shoulder so it never hangs over the top rounding
+      translate([0, 0, body_h - r_top]) cylinder(r = neck_root_r, h = neck_h + r_top);
+      intersection() {
+        helix_ridges(neck_root_r, +1, th_base, th_crest, th_depth, body_h, body_h + neck_h);
+        // lead-in: cone that shaves the top of the thread
+        union() {
+          translate([0, 0, body_h + neck_h - th_depth - 0.6])
+            cylinder(r1 = neck_root_r + th_depth + 0.6, r2 = neck_root_r - 0.4, h = th_depth + 1);
+          translate([0, 0, body_h]) cylinder(r = neck_root_r + th_depth + 1, h = neck_h - th_depth - 0.6);
+        }
+      }
+    }
+    cavity();
+  }
+}
+
+// Interior: rounded-floor tub that slopes in at 45° to the round bore,
+// so the shoulder ceiling prints without supports.
+module cavity() {
+  in_a = body_len / 2 - wall;
+  in_b = body_wid / 2 - wall;
+  overhang = max(in_a, in_b) - bore_r;
+  tub_top = body_h - wall - overhang;
+  assert(tub_top > floor_t + r_inner, "body too short for 45° shoulder; raise body_h or lid_d");
+  hull() {
+    translate([0, 0, floor_t])
+      rounded_extrude(tub_top - floor_t, r_inner, 0.01, inset = wall);
+    translate([0, 0, body_h - wall]) cylinder(r = bore_r, h = 0.01);
+  }
+  translate([0, 0, body_h - wall - 0.01]) cylinder(r = bore_r, h = wall + neck_h + 1);
+}
+
+module lid() {
+  difference() {
+    cylinder(d = lid_d, h = lid_h);
+    // skirt bore with mouth chamfer (top of lid is z = lid_h)
+    translate([0, 0, -0.01]) cylinder(r = lid_wall_r, h = skirt_h + 0.01);
+    translate([0, 0, -0.01]) cylinder(r1 = lid_wall_r + 0.8, r2 = lid_wall_r - 0.2, h = 1.0);
+    // grip scallops
+    if (grip_n > 0) for (i = [0 : grip_n - 1]) rotate(360 * i / grip_n)
+      translate([lid_d / 2 + grip_r * 0.45, 0, -1]) cylinder(r = grip_r, h = lid_h + 2, $fn = 24);
+    // soften top edge
+    translate([0, 0, lid_h - 0.8])
+      difference() { cylinder(d = lid_d + 2, h = 1); cylinder(d1 = lid_d, d2 = lid_d - 1.6, h = 0.81); }
+  }
+  // internal thread, clipped to the skirt, below the ceiling
+  intersection() {
+    helix_ridges(lid_wall_r, -1, lid_th_base, lid_th_crest, th_depth, 0, skirt_h);
+    // starts above the mouth chamfer, so no sliver hangs off it
+    translate([0, 0, 1.0]) cylinder(r = lid_wall_r + 0.1, h = skirt_h - 1.0);
+  }
+}
+
+// Lid as worn: open side down, sitting on the shoulder.
+// Rotation phases the lid ridges halfway between the neck ridges.
+module lid_on(lift = 0)
+  translate([0, 0, body_h + lift]) rotate(-180 * th_pitch / lead) lid();
+
+if (part == "body") body();
+else if (part == "lid") translate([0, 0, lid_h]) mirror([0, 0, 1]) lid(); // print orientation
+else if (part == "assembly") { color("#e8d9c4") body(); color("#c98f6a") lid_on(); }
+else if (part == "exploded") { color("#e8d9c4") body(); color("#c98f6a") lid_on(18); }
+else if (part == "section") difference() {
+  union() { color("#e8d9c4") body(); color("#c98f6a") lid_on(); }
+  translate([-100, 0, -1]) cube([200, 100, 100]);
+}
