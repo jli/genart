@@ -9,39 +9,47 @@
 // Print: body upright, lid upside down (top on the bed). No supports.
 
 /* [Which part] */
-part = "assembly"; // [assembly, exploded, section, body, lid]
+part = "assembly"; // [assembly, exploded, section, body, lid, fit_test]
 style = "ellipse"; // [ellipse, squircle, boxy]
 
+/* [Print] */
+line_w   = 0.68;  // extrusion width for a 0.6mm nozzle
+perims   = 2;     // wall = perims * line_w, so the slicer lays exactly N clean loops
+layer_h  = 0.3;
+
 /* [Body] */
-body_len = 70;    // long axis (x)
-body_wid = 56;    // short axis (y)
-body_h   = 30;    // to the flat shoulder, excluding neck
-wall     = 2.0;
-floor_t  = 1.6;
-c_bottom = 2;     // outside bottom edge 45° chamfer (no first-layer overhang, no elephant foot)
-r_top    = 6;     // outside shoulder rounding
-r_inner  = 3;     // inside floor rounding (scoopability)
+body_len = 52.5;  // long axis (x)
+body_wid = 42;    // short axis (y)
+body_h   = 22.5;  // to the flat shoulder, excluding neck
+c_bottom = 1.5;   // outside bottom edge 45° chamfer (no first-layer overhang, no elephant foot)
+r_top    = 4.5;   // outside shoulder rounding
+r_inner  = 2.25;  // inside floor rounding (scoopability)
 
 /* [Thread] */
-th_turns   = 2.5;  // rotations from first catch to closed
+// Threads don't scale with the jar: below ~3mm pitch the clearances eat the
+// engagement. So turns are set by what fits in the lid height.
+th_turns   = 1.5;  // rotations from first catch to closed
 th_starts  = 1;    // 2 = finds the thread every 180°, but halves the pitch
-th_crest   = 0.3;  // flat on the tip of each ridge
-th_clear_r = 0.25; // radial clearance at crest/root
-th_clear_z = 0.2;  // axial clearance per flank
+th_clear_r = 0.4;  // radial clearance at crest/root
+th_clear_z = 0.4;  // axial clearance per flank; must beat the layer stair-steps on 45° faces
 
 /* [Lid] */
-lid_h       = 8;     // 2.5 turns of a printable thread needs ~8mm
-lid_top     = 1.4;
-lid_wall    = 1.6;   // minimum skirt wall behind the thread
-lid_d       = 56;    // outer diameter; = body_wid makes it flush on the sides
-grip_n      = 30;    // scallops around the rim (0 = smooth)
-grip_r      = 1.4;
+lid_h       = 7;
+lid_d       = 42;    // outer diameter; = body_wid makes it flush on the sides
+grip_n      = 24;    // scallops around the rim (0 = smooth)
+grip_r      = 1.1;
 
 /* [Render] */
 $fn = 96;
 seg_per_turn = 96;
 
 // ---------- derived ----------
+wall        = perims * line_w;
+floor_t     = 4 * layer_h;
+lid_top     = 4 * layer_h;
+th_crest    = 2 * layer_h;  // flat on the tip of each ridge
+lid_wall    = wall;            // skirt wall behind the thread
+neck_wall   = wall;
 skirt_h     = lid_h - lid_top;
 neck_h      = skirt_h - 0.4;   // lid bottoms out on the shoulder, not the rim
 lead        = skirt_h / th_turns;
@@ -51,7 +59,6 @@ th_depth    = (th_pitch - 2 * th_crest - 2 * th_clear_z) / 2;
 th_base     = th_crest + 2 * th_depth;            // 45° flanks
 lid_wall_r  = lid_d / 2 - lid_wall;               // inner skirt radius (lid thread root)
 neck_root_r = lid_wall_r - th_depth - th_clear_r; // neck core radius
-neck_wall   = 1.6;
 bore_r      = neck_root_r - neck_wall;
 lid_th_base  = th_pitch - th_crest - 2 * th_clear_z; // fits the groove
 lid_th_crest = lid_th_base - 2 * th_depth;
@@ -143,15 +150,19 @@ module cavity() {
   translate([0, 0, body_h - wall - 0.01]) cylinder(r = bore_r, h = wall + neck_h + 1);
 }
 
-module lid() {
+module lid(label = "") {
   difference() {
     cylinder(d = lid_d, h = lid_h);
     // skirt bore with mouth chamfer (top of lid is z = lid_h)
     translate([0, 0, -0.01]) cylinder(r = lid_wall_r, h = skirt_h + 0.01);
-    translate([0, 0, -0.01]) cylinder(r1 = lid_wall_r + 0.8, r2 = lid_wall_r - 0.2, h = 1.0);
+    // small lead-in at the mouth; leaves a flat lip rather than a knife edge
+    translate([0, 0, -0.01]) cylinder(r1 = lid_wall_r + 0.5, r2 = lid_wall_r - 0.1, h = 0.6);
     // grip scallops
     if (grip_n > 0) for (i = [0 : grip_n - 1]) rotate(360 * i / grip_n)
       translate([lid_d / 2 + grip_r * 0.45, 0, -1]) cylinder(r = grip_r, h = lid_h + 2, $fn = 24);
+    // engraved on the top face, reads correctly from outside
+    if (label != "") translate([0, 0, lid_h - 0.6]) linear_extrude(1)
+      text(label, size = 8, halign = "center", valign = "center");
     // soften top edge
     translate([0, 0, lid_h - 0.8])
       difference() { cylinder(d = lid_d + 2, h = 1); cylinder(d1 = lid_d, d2 = lid_d - 1.6, h = 0.81); }
@@ -160,7 +171,7 @@ module lid() {
   intersection() {
     helix_ridges(lid_wall_r, -1, lid_th_base, lid_th_crest, th_depth, 0, skirt_h);
     // starts above the mouth chamfer, so no sliver hangs off it
-    translate([0, 0, 1.0]) cylinder(r = lid_wall_r + 0.1, h = skirt_h - 1.0);
+    translate([0, 0, 0.6]) cylinder(r = lid_wall_r + 0.1, h = skirt_h - 0.6);
   }
 }
 
@@ -171,6 +182,21 @@ module lid_on(lift = 0)
 
 if (part == "body") body();
 else if (part == "lid") translate([0, 0, lid_h]) mirror([0, 0, 1]) lid(); // print orientation
+else if (part == "fit_test") {
+  // Neck on a round plate + matching lid, both engraved with th_clear_z.
+  // Clearance changes both parts, so only mate pairs with the same label.
+  plate_t = 6 * layer_h;
+  label = str(th_clear_z);
+  difference() {
+    translate([0, 0, -(body_h - plate_t)]) intersection() {
+      body();
+      translate([0, 0, body_h - plate_t]) cylinder(r = lid_d / 2 + 4, h = 50);
+    }
+    translate([body_len / 2 - 4.5, 0, plate_t - 0.6]) rotate(90) linear_extrude(1)
+      text(label, size = 3, halign = "center", valign = "center");
+  }
+  translate([lid_d + 12, 0, lid_h]) mirror([0, 0, 1]) lid(label);
+}
 else if (part == "assembly") { color("#e8d9c4") body(); color("#c98f6a") lid_on(); }
 else if (part == "exploded") { color("#e8d9c4") body(); color("#c98f6a") lid_on(18); }
 else if (part == "section") difference() {
