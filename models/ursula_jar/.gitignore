@@ -1,2 +1,3 @@
 renders/section_*.svg
 build/
+__pycache__/
