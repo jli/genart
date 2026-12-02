@@ -1,4 +1,7 @@
-"""Render body+lid y=0 cross-sections (from section.scad SVGs) as one colored PNG."""
+"""Render body+lid y=0 cross-sections as one colored PNG.
+
+    python3 tools/section.py [model.scad] [xmin xmax zmin zmax]
+"""
 import re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -11,9 +14,13 @@ from matplotlib.patches import PathPatch
 HERE = Path(__file__).parent
 OUT = HERE.parent / "renders"
 
-def export(which: str) -> Path:
-    svg = OUT / f"section_{which}.svg"
-    subprocess.run(["openscad", "-o", svg, "-D", f'which="{which}"', HERE / "section.scad"],
+def export(model: Path, which: str) -> Path:
+    # section.scad cuts whatever model it includes; include must be literal, so template it
+    src = HERE.parent / "build" / f"section_{model.stem}.scad"
+    src.parent.mkdir(exist_ok=True)
+    src.write_text((HERE / "section.scad").read_text().replace("../jar.scad", str(model)))
+    svg = OUT / f"section_{model.stem}_{which}.svg"
+    subprocess.run(["openscad", "-o", svg, "-D", f'which="{which}"', src],
                    check=True, capture_output=True)
     return svg
 
@@ -26,8 +33,11 @@ def svg_path(svg: Path) -> MPath:
     return MPath(verts, codes)
 
 def main(argv):
+    model = HERE.parent / "jar.scad"
+    if argv and argv[0].endswith(".scad"):
+        model, argv = Path(argv[0]).resolve(), argv[1:]
     with ThreadPoolExecutor() as ex:
-        svgs = dict(zip(["body", "lid"], ex.map(export, ["body", "lid"])))
+        svgs = dict(zip(["body", "lid"], ex.map(lambda w: export(model, w), ["body", "lid"])))
     fig, axes = plt.subplots(1, 2, figsize=(14, 6), gridspec_kw={"width_ratios": [2, 1]})
     for ax, zoom in zip(axes, [False, True]):
         for which, color in [("body", "#d9c6a8"), ("lid", "#c98f6a")]:
@@ -41,7 +51,7 @@ def main(argv):
         else:
             ax.set_title("section y=0")
     fig.tight_layout()
-    fig.savefig(OUT / "section.png", dpi=110)
+    fig.savefig(OUT / f"section_{model.stem}.png", dpi=110)
 
 if __name__ == "__main__":
     main(sys.argv[1:])

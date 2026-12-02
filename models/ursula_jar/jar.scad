@@ -39,6 +39,10 @@ lid_h       = 7;
 lid_d       = 42;    // outer diameter; = body_wid makes it flush on the sides
 grip_n      = 24;    // scallops around the rim (0 = smooth)
 grip_r      = 1.1;
+lid_lobes   = 0;     // >0: lobed knob instead of scallops (whole-hand grip)
+lobe_d      = 14;    // lobe diameter; centers sit on the lid rim
+lid_flare   = 0.5;   // 45° chamfer inside the lid mouth (self-centering)
+neck_taper  = 0;     // 45° chamfer on the neck tip; thread starts below it
 
 /* [Render] */
 $fn = 96;
@@ -67,7 +71,7 @@ lid_th_base  = th_pitch - th_crest - 2 * th_clear_z; // fits the groove
 lid_th_crest = lid_th_base - 2 * th_depth;
 exponent    = style == "ellipse" ? 2 : style == "squircle" ? 3 : 5;
 
-echo(turns = skirt_h / lead, lead = lead, pitch = th_pitch, depth = th_depth, engagement = th_depth - th_clear_r);
+echo(turns = skirt_h / lead, starts = th_starts, lead = lead, pitch = th_pitch, depth = th_depth, engagement = th_depth - th_clear_r);
 assert(th_depth - th_clear_r >= 0.4, "thread engagement too shallow; fewer turns/starts or taller lid");
 assert(bore_r > 5, "neck too small");
 
@@ -122,14 +126,20 @@ module body() {
       rounded_extrude(body_h, c_bottom, r_top, chamfer_bottom = true);
       // neck core + external thread, clipped to the neck and chamfered at the mouth
       // starts below the shoulder so it never hangs over the top rounding
-      translate([0, 0, body_h - r_top]) cylinder(r = neck_root_r, h = neck_h + r_top);
+      difference() {
+        translate([0, 0, body_h - r_top]) cylinder(r = neck_root_r, h = neck_h + r_top);
+        if (neck_taper > 0) translate([0, 0, body_h + neck_h - neck_taper]) difference() {
+          cylinder(r = neck_root_r + 1, h = neck_taper + 1);
+          translate([0, 0, -0.01]) cylinder(r1 = neck_root_r, r2 = neck_root_r - neck_taper - 1.01, h = neck_taper + 1.02);
+        }
+      }
       intersection() {
         helix_ridges(neck_root_r, +1, th_base, th_crest, th_depth, body_h, body_h + neck_h);
         // lead-in: cone that shaves the top of the thread
         union() {
-          translate([0, 0, body_h + neck_h - th_depth - 0.7])
+          translate([0, 0, body_h + neck_h - th_depth - 0.7 - neck_taper])
             cylinder(r1 = neck_root_r + th_depth + 0.6, r2 = neck_root_r - 0.4, h = th_depth + 1);
-          translate([0, 0, body_h]) cylinder(r = neck_root_r + th_depth + 1, h = neck_h - th_depth - 0.7);
+          translate([0, 0, body_h]) cylinder(r = neck_root_r + th_depth + 1, h = neck_h - th_depth - 0.7 - neck_taper);
         }
       }
     }
@@ -153,28 +163,43 @@ module cavity() {
   translate([0, 0, body_h - wall - 0.01]) cylinder(r = bore_r, h = wall + neck_h + 1);
 }
 
+module lid_lobed_2d()
+  offset(r = -3) offset(r = 3) union() {   // closing: fillets the valleys between lobes
+    circle(d = lid_d);
+    for (i = [0 : lid_lobes - 1]) rotate(360 * i / lid_lobes)
+      translate([lid_d / 2, 0]) circle(d = lobe_d);
+  }
+
+module lid_blank() {
+  if (lid_lobes > 0) {
+    linear_extrude(lid_h - 0.8) lid_lobed_2d();
+    for (k = [1 : 4]) translate([0, 0, lid_h - 0.8 + 0.2 * (k - 1)])
+      linear_extrude(0.2) offset(delta = -0.2 * k) lid_lobed_2d();
+  } else cylinder(d = lid_d, h = lid_h);
+}
+
 module lid(label = "") {
   difference() {
-    cylinder(d = lid_d, h = lid_h);
+    lid_blank();
     // skirt bore with mouth chamfer (top of lid is z = lid_h)
     translate([0, 0, -0.01]) cylinder(r = lid_wall_r, h = skirt_h + 0.01);
     // small lead-in at the mouth; leaves a flat lip rather than a knife edge
-    translate([0, 0, -0.01]) cylinder(r1 = lid_wall_r + 0.5, r2 = lid_wall_r - 0.1, h = 0.6);
+    translate([0, 0, -0.01]) cylinder(r1 = lid_wall_r + lid_flare, r2 = lid_wall_r - 0.1, h = lid_flare + 0.1);
     // grip scallops
-    if (grip_n > 0) for (i = [0 : grip_n - 1]) rotate(360 * i / grip_n)
+    if (lid_lobes == 0 && grip_n > 0) for (i = [0 : grip_n - 1]) rotate(360 * i / grip_n)
       translate([lid_d / 2 + grip_r * 0.45, 0, -1]) cylinder(r = grip_r, h = lid_h + 2, $fn = 24);
     // engraved on the top face, reads correctly from outside
     if (label != "") translate([0, 0, lid_h - 0.6]) linear_extrude(1)
       text(label, size = 8, halign = "center", valign = "center");
     // soften top edge
-    translate([0, 0, lid_h - 0.8])
+    if (lid_lobes == 0) translate([0, 0, lid_h - 0.8])
       difference() { cylinder(d = lid_d + 2, h = 1); cylinder(d1 = lid_d, d2 = lid_d - 1.6, h = 0.81); }
   }
   // internal thread, clipped to the skirt, below the ceiling
   intersection() {
     helix_ridges(lid_wall_r, -1, lid_th_base, lid_th_crest, th_depth, 0, skirt_h);
     // starts above the mouth chamfer, so no sliver hangs off it
-    translate([0, 0, 0.6]) cylinder(r = lid_wall_r + 0.1, h = skirt_h - 0.6);
+    translate([0, 0, lid_flare + 0.1]) cylinder(r = lid_wall_r + 0.1, h = skirt_h - lid_flare - 0.1);
   }
 }
 
