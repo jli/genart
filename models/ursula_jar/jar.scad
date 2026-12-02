@@ -9,13 +9,13 @@
 // Print: body upright, lid upside down (top on the bed). No supports.
 
 /* [Which part] */
-part = "assembly"; // [assembly, exploded, section, body, lid, fit_test]
+part = "assembly"; // [assembly, exploded, section, body, lid, fit_test, fit_neck, fit_lid]
+fit_label = ""; // engraved on fit-test parts; defaults to th_clear_z
 style = "ellipse"; // [ellipse, squircle, boxy]
 
 /* [Print] */
 line_w   = 0.68;  // extrusion width for a 0.6mm nozzle
 perims   = 2;     // wall = perims * line_w, so the slicer lays exactly N clean loops
-layer_h  = 0.3;
 
 /* [Body] */
 body_len = 52.5;  // long axis (x)
@@ -28,10 +28,11 @@ r_inner  = 2.25;  // inside floor rounding (scoopability)
 /* [Thread] */
 // Threads don't scale with the jar: below ~3mm pitch the clearances eat the
 // engagement. So turns are set by what fits in the lid height.
-th_turns   = 1.5;  // rotations from first catch to closed
+th_turns   = 1.5;  // rotations from first catch to closed (used only if th_engage = 0)
+th_engage  = 0.55; // >0 overrides th_turns: fix ridge overlap, let turns follow
 th_starts  = 1;    // 2 = finds the thread every 180°, but halves the pitch
-th_clear_r = 0.4;  // radial clearance at crest/root
-th_clear_z = 0.4;  // axial clearance per flank; must beat the layer stair-steps on 45° faces
+th_clear_r = 0.3;  // radial clearance at crest/root (0.3 fit-tested in PLA+PETG)
+th_clear_z = 0.3;  // axial clearance per flank (0.25 works but stiff; 0.7 sloppy)
 
 /* [Lid] */
 lid_h       = 7;
@@ -45,14 +46,16 @@ seg_per_turn = 96;
 
 // ---------- derived ----------
 wall        = perims * line_w;
-floor_t     = 4 * layer_h;
-lid_top     = 4 * layer_h;
-th_crest    = 2 * layer_h;  // flat on the tip of each ridge
+floor_t     = 1.2;
+lid_top     = 1.2;
+th_crest    = 0.6;  // flat on the tip of each ridge
 lid_wall    = wall;            // skirt wall behind the thread
 neck_wall   = wall;
 skirt_h     = lid_h - lid_top;
 neck_h      = skirt_h - 0.4;   // lid bottoms out on the shoulder, not the rim
-lead        = skirt_h / th_turns;
+lead        = th_engage > 0
+  ? th_starts * (2 * (th_clear_r + th_engage) + 2 * th_crest + 2 * th_clear_z)
+  : skirt_h / th_turns;
 th_pitch    = lead / th_starts;
 // neck ridge + lid ridge + flank gaps fill one pitch; both ridges have the same crest
 th_depth    = (th_pitch - 2 * th_crest - 2 * th_clear_z) / 2;
@@ -64,7 +67,7 @@ lid_th_base  = th_pitch - th_crest - 2 * th_clear_z; // fits the groove
 lid_th_crest = lid_th_base - 2 * th_depth;
 exponent    = style == "ellipse" ? 2 : style == "squircle" ? 3 : 5;
 
-echo(lead = lead, pitch = th_pitch, depth = th_depth, engagement = th_depth - th_clear_r);
+echo(turns = skirt_h / lead, lead = lead, pitch = th_pitch, depth = th_depth, engagement = th_depth - th_clear_r);
 assert(th_depth - th_clear_r >= 0.4, "thread engagement too shallow; fewer turns/starts or taller lid");
 assert(bore_r > 5, "neck too small");
 
@@ -124,9 +127,9 @@ module body() {
         helix_ridges(neck_root_r, +1, th_base, th_crest, th_depth, body_h, body_h + neck_h);
         // lead-in: cone that shaves the top of the thread
         union() {
-          translate([0, 0, body_h + neck_h - th_depth - 0.6])
+          translate([0, 0, body_h + neck_h - th_depth - 0.7])
             cylinder(r1 = neck_root_r + th_depth + 0.6, r2 = neck_root_r - 0.4, h = th_depth + 1);
-          translate([0, 0, body_h]) cylinder(r = neck_root_r + th_depth + 1, h = neck_h - th_depth - 0.6);
+          translate([0, 0, body_h]) cylinder(r = neck_root_r + th_depth + 1, h = neck_h - th_depth - 0.7);
         }
       }
     }
@@ -175,28 +178,35 @@ module lid(label = "") {
   }
 }
 
+// Fit test: neck on a small plate + matching lid, both engraved with the label.
+// Clearance changes both parts, so only mate pairs with the same label.
+fit_text = fit_label == "" ? str(th_clear_z) : fit_label;
+
+module fit_neck() {
+  plate_t = 1.8;
+  neck_out = neck_root_r + th_depth;
+  difference() {
+    translate([0, 0, -(body_h - plate_t)]) intersection() {
+      body();
+      translate([0, 0, body_h - plate_t]) cylinder(r = neck_out + 3.5, h = 50);
+    }
+    translate([neck_out + 1.9, 0, plate_t - 0.6]) rotate(90) linear_extrude(1)
+      text(fit_text, size = 2.5, halign = "center", valign = "center");
+  }
+}
+
+module fit_lid() translate([0, 0, lid_h]) rotate([180, 0, 0]) lid(fit_text);
+
 // Lid as worn: open side down, sitting on the shoulder.
 // Rotation phases the lid ridges halfway between the neck ridges.
 module lid_on(lift = 0)
   translate([0, 0, body_h + lift]) rotate(-180 * th_pitch / lead) lid();
 
 if (part == "body") body();
-else if (part == "lid") translate([0, 0, lid_h]) mirror([0, 0, 1]) lid(); // print orientation
-else if (part == "fit_test") {
-  // Neck on a round plate + matching lid, both engraved with th_clear_z.
-  // Clearance changes both parts, so only mate pairs with the same label.
-  plate_t = 6 * layer_h;
-  label = str(th_clear_z);
-  difference() {
-    translate([0, 0, -(body_h - plate_t)]) intersection() {
-      body();
-      translate([0, 0, body_h - plate_t]) cylinder(r = lid_d / 2 + 4, h = 50);
-    }
-    translate([body_len / 2 - 4.5, 0, plate_t - 0.6]) rotate(90) linear_extrude(1)
-      text(label, size = 3, halign = "center", valign = "center");
-  }
-  translate([lid_d + 12, 0, lid_h]) mirror([0, 0, 1]) lid(label);
-}
+else if (part == "lid") translate([0, 0, lid_h]) rotate([180, 0, 0]) lid(); // print orientation
+else if (part == "fit_test") { fit_neck(); translate([lid_d + 8, 0, 0]) fit_lid(); }
+else if (part == "fit_neck") fit_neck();
+else if (part == "fit_lid") fit_lid();
 else if (part == "assembly") { color("#e8d9c4") body(); color("#c98f6a") lid_on(); }
 else if (part == "exploded") { color("#e8d9c4") body(); color("#c98f6a") lid_on(18); }
 else if (part == "section") difference() {
