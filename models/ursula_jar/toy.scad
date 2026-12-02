@@ -19,7 +19,7 @@ th_clear_z = 0.3;
 lid_h      = 14;   // 2mm top + 12mm skirt = 12mm of visible travel
 lid_top    = 2;
 lid_d      = 46;   // knob core; lobes stick out past it
-lid_lobes  = 4;
-lobe_d     = 14;
+lid_lobes  = 6;
+lobe_d     = 8;    // protrudes ~4mm; 14 felt way too big
 lid_flare  = 1.0;
 neck_taper = 1.5;
